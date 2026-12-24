@@ -1,0 +1,61 @@
+Agent · YML
+name: AI Agent
+ 
+on:
+  schedule:
+    - cron: "0 */12 * * *"   # كل 12 ساعة (بتوقيت UTC)
+  workflow_dispatch:
+    inputs:
+      goal:
+        description: "هدف مؤقت لهذا التشغيل (اتركه فارغ لاستخدام GOAL.md)"
+        required: false
+ 
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  actions: write
+ 
+concurrency:
+  group: ai-agent
+  cancel-in-progress: false
+ 
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+ 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+ 
+      - name: Run agent
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GH_TOKEN: ${{ secrets.AGENT_TOKEN || github.token }}
+          GOAL_OVERRIDE: ${{ inputs.goal }}
+          MODEL: ${{ vars.GROQ_MODEL || 'openai/gpt-oss-120b' }}
+          MAX_STEPS: ${{ vars.MAX_STEPS || '40' }}
+        run: python agent/agent.py
+ 
+      - name: Save changes
+        if: always()
+        env:
+          TOKEN: ${{ secrets.AGENT_TOKEN || github.token }}
+          HAS_PAT: ${{ secrets.AGENT_TOKEN != '' }}
+        run: |
+          git config user.name "ai-agent"
+          git config user.email "ai-agent@users.noreply.github.com"
+          git add -A
+          # التوكن الافتراضي ما يقدر يعدّل ملفات workflows
+          if [ "$HAS_PAT" != "true" ]; then git reset -q -- .github/workflows; fi
+          git diff --cached --quiet || git commit -m "agent: run #${{ github.run_number }}"
+          URL="https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git pull --rebase --autostash "$URL" "${{ github.ref_name }}"
+          git push "$URL" "HEAD:${{ github.ref_name }}"
+ 
